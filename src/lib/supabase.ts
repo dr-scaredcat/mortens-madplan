@@ -34,6 +34,11 @@ function createBrowserClient(): Client {
       persistSession: typeof window !== "undefined",
       autoRefreshToken: typeof window !== "undefined",
       storageKey: "astonskoekken.auth",
+      // Standard-låsen bruger navigator.locks, som i installerede PWA'er kan blive
+      // hængende efter at appen er suspenderet/genoptaget — så getSession() aldrig
+      // returnerer, og siden forbliver blank. Appen bruges kun i ét vindue ad gangen,
+      // så vi springer den browser-brede lås over.
+      lock: async <R,>(_name: string, _acquireTimeout: number, fn: () => Promise<R>) => fn(),
     },
   });
 }
