@@ -14,6 +14,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { useSettings } from "@/lib/queries";
 import { applyThemeColors, THEME_CACHE_KEY } from "@/lib/themes";
 import { oklchToHex, isOklchString } from "@/lib/color-utils";
+import { applyFonts, applyHeadingScale, FONT_CACHE_KEY, FONT_OPTIONS } from "@/lib/fonts";
 
 // Inline boot-script: sætter cachede tema-farver som CSS-variabler FØR første
 // paint, så standardtemaet ikke blinker, før det aktive tema er hentet fra
@@ -47,8 +48,53 @@ const THEME_BOOT_SCRIPT = `
     set("--input", c.muted);
     set("--ring", c.primary);
   } catch (e) {}
+  try {
+    var f = JSON.parse(localStorage.getItem("${FONT_CACHE_KEY}") || "null");
+    if (f && f.heading) {
+      var st = document.documentElement.style;
+      st.setProperty("--font-heading", f.heading);
+      st.setProperty("--font-title", f.title || f.heading);
+      if (f.main) st.setProperty("--heading-scale-main", String(f.main / 100));
+      if (f.sub) st.setProperty("--heading-scale-sub", String(f.sub / 100));
+      if (f.small) st.setProperty("--heading-scale-small", String(f.small / 100));
+      if (f.href) {
+        var l = document.createElement("link");
+        l.id = "app-fonts"; l.rel = "stylesheet"; l.href = f.href;
+        document.head.appendChild(l);
+      }
+    }
+  } catch (e) {}
 })();
 `;
+
+// Sikkerhedsnet mod "hvid side" i den installerede app: hvis appen ikke har
+// startet inden for 10 sek. (fx fordi en gammel/ikke-indlæst JS-fil blev brugt
+// efter en ny udgivelse, eller netværket ikke var klart ved opstart), genindlæses
+// siden automatisk — højst én gang pr. 30 sek., så der ikke opstår en løkke.
+const BOOT_WATCHDOG_SCRIPT = `
+(function () {
+  try {
+    var KEY = "boot-reload-at";
+    function reloadOnce() {
+      var last = 0;
+      try { last = Number(sessionStorage.getItem(KEY)) || 0; } catch (e) {}
+      if (Date.now() - last < 30000) return;
+      try { sessionStorage.setItem(KEY, String(Date.now())); } catch (e) {}
+      location.reload();
+    }
+    window.addEventListener("vite:preloadError", function (e) { e.preventDefault(); reloadOnce(); });
+    window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });
+    setTimeout(function () { if (!window.__appReady) reloadOnce(); }, 10000);
+  } catch (e) {}
+})();
+`;
+
+/** Markerer at appen er startet, så sikkerhedsnettet ovenfor ikke genindlæser. */
+function useMarkAppReady() {
+  useEffect(() => {
+    (window as unknown as { __appReady?: boolean }).__appReady = true;
+  }, []);
+}
 
 function NotFoundComponent() {
   return (
@@ -74,6 +120,7 @@ function NotFoundComponent() {
 
 function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   console.error(error);
+  useMarkAppReady();
   const router = useRouter();
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -124,11 +171,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         rel: "stylesheet",
         href: "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Inter:wght@400;500;600&display=swap",
       },
-      { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
-      { rel: "icon", type: "image/png", sizes: "96x96", href: "/favicon-96x96.png" },
-      { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
+      { rel: "icon", type: "image/png", sizes: "96x96", href: "/favicon-96x96.png?v=4" },
+      { rel: "icon", type: "image/x-icon", href: "/favicon.ico?v=4" },
+      { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png?v=4" },
       // Manifestet genereres dynamisk, så app-navnet fra admin bruges
-      { rel: "manifest", href: "/site.webmanifest" },
+      { rel: "manifest", href: "/site.webmanifest?v=4" },
     ],
   }),
   shellComponent: RootShell,
@@ -143,6 +190,7 @@ function RootShell({ children }: { children: ReactNode }) {
       <head>
         <HeadContent />
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: BOOT_WATCHDOG_SCRIPT }} />
       </head>
       <body>
         {children}
@@ -178,6 +226,25 @@ function ThemeLoader() {
     document
       .querySelector('meta[name="apple-mobile-web-app-title"]')
       ?.setAttribute("content", data.appName);
+
+    applyFonts(data.headingFont, data.titleFont);
+    applyHeadingScale(data.headingScale.main, data.headingScale.sub, data.headingScale.small);
+    try {
+      const stack = (k: string) => FONT_OPTIONS.find((o) => o.key === k)?.stack;
+      localStorage.setItem(
+        FONT_CACHE_KEY,
+        JSON.stringify({
+          heading: stack(data.headingFont),
+          title: stack(data.titleFont),
+          href: document.getElementById("app-fonts")?.getAttribute("href") ?? null,
+          main: data.headingScale.main,
+          sub: data.headingScale.sub,
+          small: data.headingScale.small,
+        }),
+      );
+    } catch {
+      // ignorér
+    }
   }, [data]);
 
   return null;
@@ -185,6 +252,7 @@ function ThemeLoader() {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  useMarkAppReady();
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeLoader />
