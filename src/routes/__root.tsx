@@ -67,6 +67,35 @@ const THEME_BOOT_SCRIPT = `
 })();
 `;
 
+// Sikkerhedsnet mod "hvid side" i den installerede app: hvis appen ikke har
+// startet inden for 10 sek. (fx fordi en gammel/ikke-indlæst JS-fil blev brugt
+// efter en ny udgivelse, eller netværket ikke var klart ved opstart), genindlæses
+// siden automatisk — højst én gang pr. 30 sek., så der ikke opstår en løkke.
+const BOOT_WATCHDOG_SCRIPT = `
+(function () {
+  try {
+    var KEY = "boot-reload-at";
+    function reloadOnce() {
+      var last = 0;
+      try { last = Number(sessionStorage.getItem(KEY)) || 0; } catch (e) {}
+      if (Date.now() - last < 30000) return;
+      try { sessionStorage.setItem(KEY, String(Date.now())); } catch (e) {}
+      location.reload();
+    }
+    window.addEventListener("vite:preloadError", function (e) { e.preventDefault(); reloadOnce(); });
+    window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });
+    setTimeout(function () { if (!window.__appReady) reloadOnce(); }, 10000);
+  } catch (e) {}
+})();
+`;
+
+/** Markerer at appen er startet, så sikkerhedsnettet ovenfor ikke genindlæser. */
+function useMarkAppReady() {
+  useEffect(() => {
+    (window as unknown as { __appReady?: boolean }).__appReady = true;
+  }, []);
+}
+
 function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -91,6 +120,7 @@ function NotFoundComponent() {
 
 function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   console.error(error);
+  useMarkAppReady();
   const router = useRouter();
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -160,6 +190,7 @@ function RootShell({ children }: { children: ReactNode }) {
       <head>
         <HeadContent />
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: BOOT_WATCHDOG_SCRIPT }} />
       </head>
       <body>
         {children}
@@ -221,6 +252,7 @@ function ThemeLoader() {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  useMarkAppReady();
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeLoader />

@@ -1,6 +1,6 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { LogOut } from "lucide-react";
+import { Loader2, LogOut } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { fetchMe, useMe } from "@/lib/queries";
 import { SiteHeader } from "@/components/app/site-header";
@@ -12,13 +12,51 @@ import { Button } from "@/components/ui/button";
  * brugeren er medlem af appen (madplan.members). Sider rendres kun i browseren,
  * da data hentes med brugerens egen login-session.
  */
+/** Afviser, hvis et løfte ikke er færdigt inden for `ms` — så opstart aldrig hænger for evigt. */
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
+/** Vises, mens login og medlemskab tjekkes — i stedet for en blank hvid side. */
+function BootSplash() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-background">
+      <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-label="Indlæser" />
+    </div>
+  );
+}
+
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
+  // Vis indlæsningsskærmen med det samme (ikke først efter 1 sekund)
+  pendingMs: 0,
+  pendingMinMs: 0,
+  pendingComponent: BootSplash,
   beforeLoad: async ({ context }) => {
-    const { data } = await supabase.auth.getSession();
+    const { data } = await withTimeout(
+      supabase.auth.getSession(),
+      8000,
+      "Login-tjekket tog for lang tid. Prøv igen.",
+    );
     if (!data.session) throw redirect({ to: "/auth" });
     // Hent medlemskab én gang og læg det i cachen til useMe()
-    await context.queryClient.ensureQueryData({ queryKey: ["me"], queryFn: fetchMe });
+    await withTimeout(
+      context.queryClient.ensureQueryData({ queryKey: ["me"], queryFn: fetchMe }),
+      10000,
+      "Kunne ikke hente dine oplysninger. Tjek forbindelsen og prøv igen.",
+    );
   },
   component: AuthenticatedLayout,
 });
