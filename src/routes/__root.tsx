@@ -71,20 +71,62 @@ const THEME_BOOT_SCRIPT = `
 // startet inden for 10 sek. (fx fordi en gammel/ikke-indlæst JS-fil blev brugt
 // efter en ny udgivelse, eller netværket ikke var klart ved opstart), genindlæses
 // siden automatisk — højst én gang pr. 30 sek., så der ikke opstår en løkke.
+const GOOGLE_FONTS_HREF =
+  "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Inter:wght@400;500;600&display=swap";
+
 const BOOT_WATCHDOG_SCRIPT = `
 (function () {
+  var errors = [];
+  function note(m) { try { errors.push(String(m).slice(0, 300)); } catch (e) {} }
   try {
+    // Skrifttyperne indsættes her i stedet for som <link> i <head>: et <link> til
+    // en ekstern server blokerer første visning, og hænger hvis netværket ikke er
+    // vågnet endnu (fx efter lang tids inaktivitet).
+    var fl = document.createElement("link");
+    fl.rel = "stylesheet";
+    fl.href = "${GOOGLE_FONTS_HREF}";
+    document.head.appendChild(fl);
+  } catch (e) {}
+  try {
+    // Fang fejl, så de kan vises, hvis appen ikke starter (resource-fejl bobler ikke, derfor capture)
+    window.addEventListener("error", function (e) {
+      var t = e && e.target;
+      if (t && t !== window && (t.src || t.href)) note("kunne ikke hente " + (t.src || t.href));
+      else note((e && e.message) || "ukendt scriptfejl");
+    }, true);
+    window.addEventListener("unhandledrejection", function (e) {
+      note("promise: " + ((e && e.reason && e.reason.message) || (e && e.reason)));
+    });
     var KEY = "boot-reload-at";
     function reloadOnce() {
+      if (window.__appReady) return;
       var last = 0;
       try { last = Number(sessionStorage.getItem(KEY)) || 0; } catch (e) {}
       if (Date.now() - last < 30000) return;
       try { sessionStorage.setItem(KEY, String(Date.now())); } catch (e) {}
       location.reload();
     }
-    window.addEventListener("vite:preloadError", function (e) { e.preventDefault(); reloadOnce(); });
+    function showOverlay() {
+      if (window.__appReady || document.getElementById("boot-overlay")) return;
+      var d = document.createElement("div");
+      d.id = "boot-overlay";
+      d.style.cssText = "position:fixed;top:0;left:0;right:0;bottom:0;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;background:#f5f5ee;color:#222;font:15px/1.4 system-ui,sans-serif;text-align:center";
+      var p = document.createElement("p");
+      p.textContent = "Appen starter ikke som den skal \\u2013 pr\\u00F8ver igen\\u2026";
+      var b = document.createElement("button");
+      b.textContent = "Genindl\\u00E6s nu";
+      b.style.cssText = "padding:8px 16px;border-radius:6px;border:1px solid #bbb;background:#fff;font:inherit";
+      b.onclick = function () { location.reload(); };
+      var s = document.createElement("small");
+      s.style.cssText = "color:#666;max-width:28rem;word-break:break-word";
+      s.textContent = errors.length ? errors.join(" | ") : "Ingen fejl fanget \\u2013 appens kode er m\\u00E5ske ikke blevet hentet eller k\\u00F8rt.";
+      d.appendChild(p); d.appendChild(b); d.appendChild(s);
+      (document.body || document.documentElement).appendChild(d);
+    }
+    window.addEventListener("vite:preloadError", function (e) { e.preventDefault(); note("kunne ikke hente en appfil (ny version?)"); reloadOnce(); });
     window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });
-    setTimeout(function () { if (!window.__appReady) reloadOnce(); }, 10000);
+    setTimeout(showOverlay, 4000);
+    setTimeout(reloadOnce, 9000);
   } catch (e) {}
 })();
 `;
@@ -93,6 +135,7 @@ const BOOT_WATCHDOG_SCRIPT = `
 function useMarkAppReady() {
   useEffect(() => {
     (window as unknown as { __appReady?: boolean }).__appReady = true;
+    document.getElementById("boot-overlay")?.remove();
   }, []);
 }
 
@@ -165,12 +208,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     ],
     links: [
       { rel: "stylesheet", href: appCss },
-      { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "" },
-      {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Inter:wght@400;500;600&display=swap",
-      },
+      // Google Fonts-stylesheet indsættes af BOOT_WATCHDOG_SCRIPT (ikke-blokerende)
       { rel: "icon", type: "image/png", sizes: "96x96", href: "/favicon-96x96.png?v=4" },
       { rel: "icon", type: "image/x-icon", href: "/favicon.ico?v=4" },
       { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png?v=4" },
